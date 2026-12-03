@@ -32,13 +32,14 @@
 [data-accent=purple][data-theme=dark]{--accent:#a58bff;--accentbg:rgba(143,107,255,.2)}[data-accent=purple][data-theme=light]{--accent:#6840f0;--accentbg:rgba(109,74,255,.1)}
 
 html{background:var(--bg)}
-body{background:var(--bgimg) fixed,var(--bg);color:var(--ink);font-family:"Segoe UI",Inter,system-ui,-apple-system,Roboto,sans-serif;letter-spacing:.005em;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;top:0;right:0;bottom:0;left:0;z-index:-1;pointer-events:none;background:var(--bgimg);transform:translateZ(0);backface-visibility:hidden}
+body{background:var(--bg);color:var(--ink);font-family:"Segoe UI",Inter,system-ui,-apple-system,Roboto,sans-serif;letter-spacing:.005em;-webkit-font-smoothing:antialiased}
 ::selection{background:rgba(90,150,255,.4);background:color-mix(in srgb,var(--accent) 40%,transparent)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:rgba(120,170,255,.28);border-radius:9px;border:2px solid transparent;background-clip:padding-box}
 
 /* ---- shisha yuzalar ---- */
-.side,.top,.card,.fold,.pg,.pcell,.vtog,.note,.dlg,.menu,.livepill,.mtile.audio,.sendl{
+.side,.top,.menu,.livepill,.mtile.audio,.sendl{
   -webkit-backdrop-filter:blur(var(--blur)) saturate(150%);backdrop-filter:blur(var(--blur)) saturate(150%)}
 .side,.top{background:var(--card);border-color:var(--line)}
 .side{border-right:1px solid var(--line);box-shadow:inset -1px 0 0 var(--hi)}
@@ -51,7 +52,7 @@ body{background:var(--bgimg) fixed,var(--bg);color:var(--ink);font-family:"Segoe
 [data-theme=light] .thumb{background:linear-gradient(145deg,rgba(8,123,255,.12),rgba(255,255,255,.5))}
 .thumbsvg{filter:drop-shadow(0 4px 14px var(--glow))}
 .dlg,.menu{background:var(--pop);border:1px solid var(--line2);border-radius:var(--r);box-shadow:0 24px 70px rgba(0,10,40,.55),inset 0 1px 0 var(--hi)}
-.ov{background:rgba(2,6,18,.55);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);animation:fadein .2s}.dlg{animation:popin .28s var(--ease)}
+.ov{background:rgba(2,6,18,.55);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);animation:dimin .2s}.dlg{animation:popin .28s var(--ease)}
 .menu{animation:popin .18s var(--ease);transform-origin:top right}
 .note,.banner{border:1px solid var(--line);border-radius:12px}.note{background:var(--accentbg)}
 .banner{background:rgba(255,201,40,.12);color:var(--gold2);border-color:rgba(255,201,40,.35)}[data-theme=light] .banner{color:#7a5400}
@@ -79,7 +80,7 @@ select option{background:#0a1a38;color:#F4F8FF}[data-theme=light] select option{
 
 /* ---- bosh sahifa: qahramon, tezkor amallar, statistika ---- */
 .hero{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:space-between;gap:20px;padding:26px 30px;margin-bottom:18px;border-radius:20px;border:1px solid var(--line2);
-  background:linear-gradient(120deg,rgba(8,60,150,.7),rgba(4,18,52,.55) 55%,rgba(255,201,40,.1));-webkit-backdrop-filter:blur(var(--blur)) saturate(160%);backdrop-filter:blur(var(--blur)) saturate(160%);box-shadow:var(--shadow),0 0 40px var(--glow)}
+  background:linear-gradient(120deg,rgba(8,60,150,.7),rgba(4,18,52,.55) 55%,rgba(255,201,40,.1));box-shadow:var(--shadow),0 0 40px var(--glow)}
 [data-theme=light] .hero{background:linear-gradient(120deg,rgba(8,123,255,.22),rgba(255,255,255,.7) 60%,rgba(255,201,40,.2))}
 .hero::before{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.08) 45%,transparent 60%);transform:translateX(-100%);animation:sheen 7s var(--ease) infinite}
 .hero h1{margin:0 0 6px;font-size:30px;letter-spacing:.02em}.hero h1 span{color:var(--gold)}.hero p{margin:0 0 16px;color:var(--mut);max-width:420px}
@@ -138,10 +139,10 @@ select option{background:#0a1a38;color:#F4F8FF}[data-theme=light] select option{
 .set-prev{border-radius:14px;padding:14px;border:1px solid var(--line2);background:var(--card);margin-top:4px}
 
 /* ---- animatsiyalar ---- */
-@keyframes fadein{from{opacity:0}}@keyframes popin{from{opacity:0;transform:translateY(8px) scale(.97)}}
+@keyframes fadein{from{opacity:0}}@keyframes dimin{from{background-color:rgba(2,6,18,0)}}@keyframes popin{from{opacity:0;transform:translateY(8px) scale(.97)}}
 @keyframes sheen{0%,60%{transform:translateX(-100%)}100%{transform:translateX(100%)}}@keyframes float{50%{transform:translateY(-6px)}}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}}
-.content>*{animation:rise .4s var(--ease) both}.content>*:nth-child(2){animation-delay:.04s}.content>*:nth-child(3){animation-delay:.08s}
+[data-enter] .content>*{animation:rise .4s var(--ease) both}[data-enter] .content>*:nth-child(2){animation-delay:.04s}[data-enter] .content>*:nth-child(3){animation-delay:.08s}
 [data-motion=off] *,[data-motion=off] *::before,[data-motion=off] *::after{animation:none!important;transition:none!important}
 [data-motion=off] .card:hover,[data-motion=off] .qa button:hover{transform:none}
 
@@ -216,3 +217,12 @@ select option{background:#0a1a38;color:#F4F8FF}[data-theme=light] select option{
 body.modal-open #toast{bottom:auto;top:14px;transform:translate(-50%,-20px);z-index:2000}body.modal-open #toast.show{transform:translate(-50%,0)}
 body.modal-open .livepill{display:none}
 .ldlg .btn span{display:inline!important}
+
+/* ---- silliqlik: ko'rinishni o'zgartirmaydigan tezlashtirishlar ---- */
+.card,.rrow{contain:layout style}
+html.is-scrolling .card,html.is-scrolling .rrow,html.is-scrolling .fold,html.is-scrolling .pg,html.is-scrolling .pcell{pointer-events:none}
+/* yengil rejim: og'ir xiralik o'chadi, qolgan hamma narsa o'z joyida */
+[data-fx=lite] *,[data-fx=lite] *::before,[data-fx=lite] *::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+[data-fx=lite] .ov{background:rgba(2,6,18,.72)}
+[data-fx=lite] .top,[data-fx=lite] .side{background:var(--pop)}
+[data-fx=lite] .hero .fur3d,[data-fx=lite] .thumbsvg,[data-fx=lite] .fbadge{filter:none}[data-fx=lite] .hero .fur3d{animation:none}[data-fx=lite] .hero::before{animation:none}

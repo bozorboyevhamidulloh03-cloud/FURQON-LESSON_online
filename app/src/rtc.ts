@@ -52,3 +52,48 @@ export async function getTrack(kind: 'audio' | 'video'): Promise<MediaStreamTrac
     return s.getTracks()[0];
   } catch (e) { const n = (e as DOMException).name; throw new Error(n === 'NotAllowedError' || n === 'SecurityError' ? (kind === 'audio' ? 'Mikrofonga ruxsat berilmadi (ilova yangi bo‘lmasligi mumkin — APK ni yangilang)' : 'Kameraga ruxsat berilmadi (ilova yangi bo‘lmasligi mumkin — APK ni yangilang)') : n === 'NotFoundError' ? (kind === 'audio' ? 'Mikrofon topilmadi' : 'Kamera topilmadi') : 'Ochib bo‘lmadi: ' + (e as Error).message); }
 }
+
+// ---------- Ekran ulashish: alohida bir tomonlama WebRTC (kamera/ovoz ulanishiga tegmaydi, eski ilovalarga xalaqit bermaydi) ----------
+const SCR_MAX_W = 1280;
+/** Ustoz tomoni: ekran videosini har bir o‘quvchiga yuboradi. */
+export class ScreenOut {
+  private m = new Map<string, { pc: RTCPeerConnection; pend: RTCIceCandidateInit[]; has: boolean }>(); private track: MediaStreamTrack | null = null;
+  constructor(private send: (m: Msg) => void) { }
+  active() { return !!this.track; }
+  setTrack(t: MediaStreamTrack | null) { this.track = t; if (!t) this.closeAll(); }
+  async call(peer: string) {
+    const t = this.track; if (!t) return; this.close(peer);
+    const pc = new RTCPeerConnection(ICE), e = { pc, pend: [] as RTCIceCandidateInit[], has: false }; this.m.set(peer, e);
+    pc.onicecandidate = ev => { if (ev.candidate) this.send({ k: 'srtc', to: peer, ice: ev.candidate.toJSON() }); };
+    pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed' || pc.connectionState === 'closed') { if (this.m.get(peer) === e) this.m.delete(peer); } };
+    const tr = pc.addTransceiver(t, { direction: 'sendonly', streams: [new MediaStream([t])] });
+    try { const p = tr.sender.getParameters(); const w = (t.getSettings().width ?? SCR_MAX_W); p.encodings = [{ maxBitrate: 700_000, maxFramerate: 10, scaleResolutionDownBy: Math.max(1, w / SCR_MAX_W) }]; await tr.sender.setParameters(p); } catch { /* ba'zi brauzerlar qo'llamaydi */ }
+    await pc.setLocalDescription(await pc.createOffer()); this.send({ k: 'srtc', to: peer, sdp: pc.localDescription!.toJSON() });
+  }
+  async handle(m: Msg) {
+    if (typeof m.f !== 'string') return; const e = this.m.get(m.f); if (!e) return;
+    try { if (m.sdp && m.sdp.type === 'answer') { await e.pc.setRemoteDescription(m.sdp); e.has = true; for (const c of e.pend.splice(0)) await e.pc.addIceCandidate(c).catch(() => { /* */ }); } else if (m.ice) { if (e.has) await e.pc.addIceCandidate(m.ice).catch(() => { /* */ }); else e.pend.push(m.ice); } } catch { /* */ }
+  }
+  has(peer: string) { return this.m.has(peer); }
+  close(peer: string) { const e = this.m.get(peer); if (!e) return; this.m.delete(peer); try { e.pc.close(); } catch { /* */ } }
+  closeAll() { for (const k of [...this.m.keys()]) this.close(k); }
+}
+/** O‘quvchi tomoni: ustoz ekranini qabul qiladi. */
+export class ScreenIn {
+  private e: { pc: RTCPeerConnection; pend: RTCIceCandidateInit[]; has: boolean } | null = null;
+  constructor(private me: () => string, private send: (m: Msg) => void, private onStream: (s: MediaStream | null) => void) { }
+  async handle(m: Msg) {
+    if (m.to !== this.me() || typeof m.f !== 'string') return; const peer = m.f as string;
+    try {
+      if (m.sdp && m.sdp.type === 'offer') {
+        this.close(); const pc = new RTCPeerConnection(ICE), e = { pc, pend: [] as RTCIceCandidateInit[], has: false }; this.e = e;
+        pc.onicecandidate = ev => { if (ev.candidate) this.send({ k: 'srtc', to: peer, ice: ev.candidate.toJSON() }); };
+        pc.ontrack = ev => { this.onStream(ev.streams[0] ?? new MediaStream([ev.track])); };
+        pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') this.onStream(null); };
+        await pc.setRemoteDescription(m.sdp); e.has = true; for (const c of e.pend.splice(0)) await pc.addIceCandidate(c).catch(() => { /* */ });
+        await pc.setLocalDescription(await pc.createAnswer()); this.send({ k: 'srtc', to: peer, sdp: pc.localDescription!.toJSON() });
+      } else if (m.ice && this.e) { if (this.e.has) await this.e.pc.addIceCandidate(m.ice).catch(() => { /* */ }); else this.e.pend.push(m.ice); }
+    } catch { /* */ }
+  }
+  close() { if (this.e) { try { this.e.pc.close(); } catch { /* */ } this.e = null; } }
+}

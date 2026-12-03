@@ -1,0 +1,25 @@
+<!doctype html><html lang="uz"><head><meta charset="utf-8"><title>Ulashish uchun ekran yoki oynani tanlang</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%}body{font:14px system-ui,'Segoe UI',sans-serif;color:#f4f8ff;background:radial-gradient(1100px 600px at 20% -10%,#0a2a66 0,transparent 60%),#030817;display:flex;flex-direction:column;user-select:none}
+header{padding:16px 20px 6px}h1{margin:0;font-size:18px}p{margin:4px 0 0;color:#a9bcd9}
+.tabs{display:flex;gap:8px;padding:10px 20px}.tab{padding:7px 14px;border-radius:999px;border:1px solid #234a86;background:#0a1d3d;color:#cfe0ff;cursor:pointer}.tab.on{background:#1a5fd0;border-color:#4d9bff;color:#fff}
+main{flex:1;overflow:auto;padding:4px 20px 12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;align-content:start}
+.it{border:2px solid #1b3b72;border-radius:12px;background:#08142b;padding:8px;cursor:pointer}.it:hover{border-color:#4d9bff}.it.on{border-color:#ffc928;box-shadow:0 0 0 2px rgba(255,201,40,.25)}
+.it img{width:100%;aspect-ratio:16/10;object-fit:contain;background:#000;border-radius:8px;display:block}.it span{display:block;margin-top:6px;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+footer{display:flex;align-items:center;gap:10px;padding:12px 20px;border-top:1px solid #1b3b72;background:#06122a}footer label{flex:1;color:#cfe0ff}
+button.b{padding:9px 18px;border-radius:10px;border:1px solid #2c5aa8;background:#0e2a57;color:#fff;cursor:pointer;font-size:14px}button.pri{background:#1a5fd0;border-color:#4d9bff}button:disabled{opacity:.45;cursor:default}
+</style></head><body>
+<header><h1>Nimani ulashamiz?</h1><p>Butun ekran, dastur oynasi yoki HTML sahifa ochilgan brauzer oynasini tanlang.</p></header>
+<div class="tabs"><button class="tab on" data-t="screen">Ekranlar</button><button class="tab" data-t="window">Oynalar</button></div>
+<main id="grid"></main>
+<footer><label id="al" hidden><input type="checkbox" id="au" checked> Kompyuter ovozini ham ulash</label><span style="flex:1" id="sp"></span><button class="b" id="no">Bekor qilish</button><button class="b pri" id="ok" disabled>Ulashish</button></footer>
+<script>
+let list=[],tab='screen',sel=null;const g=document.getElementById('grid'),ok=document.getElementById('ok');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function draw(){g.innerHTML='';list.filter(x=>x.screen===(tab==='screen')).forEach(x=>{const d=document.createElement('div');d.className='it'+(sel===x.id?' on':'');d.innerHTML='<img alt="" src="'+x.thumb+'"><span>'+esc(x.name)+'</span>';d.onclick=()=>{sel=x.id;ok.disabled=false;draw()};d.ondblclick=()=>{sel=x.id;go()};g.append(d)});if(!g.children.length)g.innerHTML='<p>Bu bo‘limda hech narsa topilmadi.</p>'}
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));draw()});
+function go(){if(sel)picker.choose(sel,document.getElementById('au').checked)}
+ok.onclick=go;document.getElementById('no').onclick=()=>picker.cancel();addEventListener('keydown',e=>{if(e.key==='Escape')picker.cancel();if(e.key==='Enter'&&sel)go()});
+picker.onSources((l,canAudio)=>{list=l;document.getElementById('al').hidden=!canAudio;if(!list.some(x=>x.screen))tab='window';document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t===tab));const first=list.find(x=>x.screen===(tab==='screen'));if(first&&list.filter(x=>x.screen).length===1){sel=first.id;ok.disabled=false}draw()});
+</script></body></html>

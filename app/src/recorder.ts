@@ -11,6 +11,8 @@ export interface RecSource {
   mic?: () => MediaStreamTrack | null;
   /** Jonli darsda o‘quvchilardan kelayotgan oqimlar */
   students?: () => MediaStream[];
+  /** Qo‘shimcha ovoz izlari (masalan, ulashilgan ekranning tizim ovozi) */
+  extraAudio?: () => MediaStreamTrack[];
   includeStudents?: () => boolean;
   /** Mikrofonni yozuv o‘zi ochsinmi (jonli dars bo‘lmaganda) */
   ownMic: boolean;
@@ -35,7 +37,7 @@ export async function startRecorder(src: RecSource): Promise<Rec> {
       const sync = () => {
         if (!ac || !dest) return; const want = new Map<string, MediaStreamTrack>();
         const add = (t: MediaStreamTrack | null | undefined, k: string) => { if (t && t.readyState === 'live' && t.kind === 'audio') want.set(k + t.id, t); };
-        add(own, 'o'); add(src.mic?.(), 'm'); if (src.includeStudents?.() ?? true) for (const s of src.students?.() ?? []) for (const t of s.getAudioTracks()) add(t, 's');
+        add(own, 'o'); add(src.mic?.(), 'm'); for (const x of src.extraAudio?.() ?? []) add(x, 'x'); if (src.includeStudents?.() ?? true) for (const s of src.students?.() ?? []) for (const t of s.getAudioTracks()) add(t, 's');
         for (const [k, n] of nodes) if (!want.has(k)) { try { n.disconnect(); } catch { /* */ } nodes.delete(k); }
         for (const [k, t] of want) if (!nodes.has(k)) { try { const n = ac.createMediaStreamSource(new MediaStream([t])); n.connect(dest); nodes.set(k, n); } catch { /* */ } }
       };

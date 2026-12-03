@@ -1,8 +1,9 @@
 import { FurDocument, FurObject, FurPage, newDocument, newPage } from '../../packages/fur-format/src/index';
 import { BROKERS, Room, Msg, b64, unb64, customBroker, newCode, parseCode } from './room';
 import { PresentHandle, PresentHooks, PresBtn, startPresentation } from './present';
-import { Peers, getTrack, rtcSupported } from './rtc';
-import { showTile, dropTile, dropAll } from './mediaui';
+import { Peers, ScreenOut, ScreenIn, getTrack, rtcSupported } from './rtc';
+import { acquireScreen, releaseScreen, onScreenEnd, screenSupported } from './screen';
+import { showTile, dropTile, dropAll, showScreen } from './mediaui';
 import { saveLive, touchLive, clearLive } from './livestate';
 
 // ---------- ulanish (qayta ulanish bilan) ----------
@@ -34,7 +35,7 @@ const CH = 24000;
 
 // ---------- O'QITUVCHI ----------
 export interface RosterEntry { id: string; name: string; last: number; hand: boolean; aMic?: boolean; aCam?: boolean; aWr?: boolean; mic?: boolean; cam?: boolean }
-export interface TeacherMedia { supported: boolean; remote(): MediaStream[]; mic(): boolean; cam(): boolean; setMic(on: boolean): Promise<void>; setCam(on: boolean): Promise<void>; perm(id: string, p: { mic?: boolean; cam?: boolean; wr?: boolean }): void; permAll(p: { mic?: boolean; cam?: boolean; wr?: boolean }): void; micTrack(): MediaStreamTrack | null }
+export interface TeacherMedia { supported: boolean; remote(): MediaStream[]; mic(): boolean; cam(): boolean; setMic(on: boolean): Promise<void>; setCam(on: boolean): Promise<void>; camTrack(): MediaStreamTrack | null; screenOk: boolean; screen(): boolean; screenLabel(): string; setScreen(on: boolean): Promise<void>; onScreen?: () => void; perm(id: string, p: { mic?: boolean; cam?: boolean; wr?: boolean }): void; permAll(p: { mic?: boolean; cam?: boolean; wr?: boolean }): void; micTrack(): MediaStreamTrack | null }
 export interface TeacherSession {
   code: string; broker: string; roster(): RosterEntry[]; hooks: PresentHooks; media: TeacherMedia; onBtn(b: PresBtn, view: PresentHandle): void;
   focus(i: number, u: number, v: number): void; page(): number; sendPage(i: number): void; touch(i: number): void; end(): void; up(): boolean;
@@ -48,16 +49,17 @@ export async function startTeacher(getDoc: () => FurDocument | null, getIdx: () 
   const roster = new Map<string, RosterEntry>(), sentAssets = new Set<string>(), asked = new Map<string, number>(), snaps = new Map<number, Map<string, string>>(), lastDoc = new Map<number, string>();
   let cur = -1, timer = 0, hb = 0, ended = false, lastFocus = 0;
   // ---- ovoz/video ----
-  let rtc: Peers | null = null, tMic: MediaStreamTrack | null = null, tCam: MediaStreamTrack | null = null, defMic = false, defCam = false, defWr = false; const owned = new Map<string, { i: number; id: string }[]>(); const streams = new Map<string, MediaStream>(), callAt = new Map<string, number>();
+  let scrOut: ScreenOut | null = null, scrLabel = ''; let rtc: Peers | null = null, tMic: MediaStreamTrack | null = null, tCam: MediaStreamTrack | null = null, defMic = false, defCam = false, defWr = false; const owned = new Map<string, { i: number; id: string }[]>(); const streams = new Map<string, MediaStream>(), callAt = new Map<string, number>();
   const peerTile = (id: string) => { const st = streams.get(id), e = roster.get(id); if (st) showTile(id, e?.name ?? 'O‘quvchi', st, !!e?.cam); };
   const sendPerm = (e: RosterEntry) => { L.send({ k: 'perm', to: e.id, mic: !!e.aMic, cam: !!e.aCam, wr: !!e.aWr }); };
   const handle = (m: Msg) => {
     const doc = getDoc(); if (!doc) return;
-    if (m.k === 'hello') { const e: RosterEntry = roster.get(m.f) ?? { id: m.f, name: '', last: 0, hand: false }; const isNew = !roster.has(m.f); e.name = String(m.name ?? 'O‘quvchi').slice(0, 40); e.last = Date.now(); roster.set(m.f, e); if (isNew) { e.aMic = defMic; e.aCam = defCam; e.aWr = defWr; } if (isNew || m.first) { e.mic = false; e.cam = false; onRoster(); sentAssets.clear(); if (cur >= 0) sendPage(cur); else sendHb(); if (rtc) void rtc.call(m.f); if (e.aMic || e.aCam || e.aWr) sendPerm(e); } }
-    if (m.k === 'hello' && rtc && !rtc.has(m.f) && !m.first && roster.has(m.f) && Date.now() - (callAt.get(m.f) ?? 0) > 6000) { callAt.set(m.f, Date.now()); void rtc.call(m.f); }
+    if (m.k === 'hello') { const e: RosterEntry = roster.get(m.f) ?? { id: m.f, name: '', last: 0, hand: false }; const isNew = !roster.has(m.f); e.name = String(m.name ?? 'O‘quvchi').slice(0, 40); e.last = Date.now(); roster.set(m.f, e); if (isNew) { e.aMic = defMic; e.aCam = defCam; e.aWr = defWr; } if (isNew || m.first) { e.mic = false; e.cam = false; onRoster(); sentAssets.clear(); if (cur >= 0) sendPage(cur); else sendHb(); if (rtc) void rtc.call(m.f); if (scrOut?.active()) { L.send({ k: 'scr', on: true, label: scrLabel }); void scrOut.call(m.f); } if (e.aMic || e.aCam || e.aWr) sendPerm(e); } }
+    if (m.k === 'hello' && rtc && !rtc.has(m.f) && !m.first && roster.has(m.f) && Date.now() - (callAt.get(m.f) ?? 0) > 6000) { callAt.set(m.f, Date.now()); void rtc.call(m.f); if (scrOut?.active()) void scrOut.call(m.f); }
     if (m.k === 'hand') { const e = roster.get(m.f); if (e) { e.hand = !!m.up; e.last = Date.now(); onRoster(); if (m.up) onHandUp(e.name); } }
-    else if (m.k === 'bye') { roster.delete(m.f); rtc?.close(m.f); streams.delete(m.f); dropTile(m.f); onRoster(); }
+    else if (m.k === 'bye') { roster.delete(m.f); rtc?.close(m.f); scrOut?.close(m.f); streams.delete(m.f); dropTile(m.f); onRoster(); }
     else if (m.k === 'rtc') void rtc?.handle(m);
+    else if (m.k === 'srtc' && m.to === L.id()) void scrOut?.handle(m);
     else if (m.k === 'sw' || m.k === 'su') {
       const e = roster.get(m.f), pg = typeof m.i === 'number' ? doc.pages[m.i] : undefined; if (!e || !e.aWr || !pg || pg.type !== 'board') return;
       const list = owned.get(m.f) ?? []; owned.set(m.f, list);
@@ -74,7 +76,7 @@ export async function startTeacher(getDoc: () => FurDocument | null, getIdx: () 
   }
   if (!link) throw new Error(order.length ? 'Hech bir server ochilmadi: ' + lastErr.message : 'Server manzili kiritilmagan');
   const code = String(idx) + body.slice(1), L = link;
-  if (rtcSupported()) rtc = new Peers(() => L.id(), m => L.send(m), (peer, st) => { streams.set(peer, st); peerTile(peer); }, peer => { streams.delete(peer); dropTile(peer); });
+  if (rtcSupported()) { rtc = new Peers(() => L.id(), m => L.send(m), (peer, st) => { streams.set(peer, st); peerTile(peer); }, peer => { streams.delete(peer); dropTile(peer); }); scrOut = new ScreenOut(m => L.send(m)); }
   function touchSync(i: number) { clearTimeout(timer); timer = window.setTimeout(() => sync(i), 250); }
   function sendAsset(id: string) {
     const doc = getDoc(), a = doc?.assets.find(x => x.id === id); if (!a) return; sentAssets.add(id);
@@ -100,12 +102,20 @@ export async function startTeacher(getDoc: () => FurDocument | null, getIdx: () 
   hb = window.setInterval(() => { sendHb(); const t = Date.now(); let ch = false; for (const [id, e] of roster) if (t - e.last > 30000) { roster.delete(id); ch = true; } if (ch) onRoster(); }, 4000);
   const announce = () => L.send({ k: 'tm', mic: !!tMic, cam: !!tCam });
   const media: TeacherMedia = {
-    supported: !!rtc, remote: () => [...streams.values()], mic: () => !!tMic, cam: () => !!tCam, micTrack: () => tMic,
+    supported: !!rtc, remote: () => [...streams.values()], mic: () => !!tMic, cam: () => !!tCam, micTrack: () => tMic, camTrack: () => tCam,
+    screenOk: !!scrOut && screenSupported(), screen: () => !!scrOut?.active(), screenLabel: () => scrLabel,
+    async setScreen(on) {
+      if (!scrOut) throw new Error('Bu qurilmada video qo‘llab-quvvatlanmaydi');
+      if (on) { if (scrOut.active()) return; const c = await acquireScreen('live'); const t = c.stream.getVideoTracks()[0]; scrLabel = c.label; scrOut.setTrack(t); L.send({ k: 'scr', on: true, label: scrLabel }); for (const id of roster.keys()) void scrOut.call(id); }
+      else { scrOut.setTrack(null); releaseScreen('live'); L.send({ k: 'scr', on: false }); }
+      media.onScreen?.();
+    },
     async setMic(on) { if (!rtc) throw new Error('Bu qurilmada ovoz qo‘llab-quvvatlanmaydi'); if (on) { if (tMic) return; tMic = await getTrack('audio'); rtc.setTrack('audio', tMic); } else { tMic?.stop(); tMic = null; rtc.setTrack('audio', null); } announce(); },
     async setCam(on) { if (!rtc) throw new Error('Bu qurilmada video qo‘llab-quvvatlanmaydi'); if (on) { if (tCam) return; tCam = await getTrack('video'); rtc.setTrack('video', tCam); } else { tCam?.stop(); tCam = null; rtc.setTrack('video', null); } announce(); },
     perm(id, p) { const e = roster.get(id); if (!e) return; if (p.mic !== undefined) e.aMic = p.mic; if (p.cam !== undefined) e.aCam = p.cam; if (p.wr !== undefined) e.aWr = p.wr; sendPerm(e); onRoster(); },
     permAll(p) { if (p.mic !== undefined) defMic = p.mic; if (p.cam !== undefined) defCam = p.cam; if (p.wr !== undefined) defWr = p.wr; for (const e of roster.values()) { if (p.mic !== undefined) e.aMic = p.mic; if (p.cam !== undefined) e.aCam = p.cam; if (p.wr !== undefined) e.aWr = p.wr; sendPerm(e); } onRoster(); },
   };
+  const offScreenEnd = onScreenEnd(() => { if (scrOut?.active()) { scrOut.setTrack(null); L.send({ k: 'scr', on: false }); media.onScreen?.(); } });
   const onBtn = (b: PresBtn, view: PresentHandle) => {
     const upd = () => { view.btn('mic', { on: !!tMic }); view.btn('cam', { on: !!tCam }); };
     if (b === 'mic') void media.setMic(!tMic).then(upd, e => view.status((e as Error).message, true)); else if (b === 'cam') void media.setCam(!tCam).then(upd, e => view.status((e as Error).message, true));
@@ -115,7 +125,7 @@ export async function startTeacher(getDoc: () => FurDocument | null, getIdx: () 
   return {
     code, broker: L.broker(), roster: () => [...roster.values()], hooks, media, onBtn, page: () => cur, sendPage, focus(i, u, v) { const t = Date.now(); if (t - lastFocus < 150) return; lastFocus = t; L.send({ k: 'focus', i, u, v }); }, up: () => upNow,
     touch: touchSync,
-    end() { if (ended) return; ended = true; clearTimeout(timer); clearInterval(hb); tMic?.stop(); tCam?.stop(); tMic = tCam = null; rtc?.closeAll(); dropAll(); L.send({ k: 'end' }); setTimeout(() => L.close(), 400); },
+    end() { if (ended) return; ended = true; clearTimeout(timer); clearInterval(hb); offScreenEnd(); scrOut?.setTrack(null); releaseScreen('live'); tMic?.stop(); tCam?.stop(); tMic = tCam = null; rtc?.closeAll(); dropAll(); L.send({ k: 'end' }); setTimeout(() => L.close(), 400); },
   };
 }
 
@@ -125,7 +135,7 @@ export async function joinClass(codeIn: string, name: string, onExit: (why: stri
   const doc: FurDocument = newDocument('Jonli dars'); doc.pages = []; const parts = new Map<string, { n: number; got: string[]; mime: string }>();
   let view: PresentHandle | null = null, lastHb = Date.now(), cur = 0, ended = false, hand = false, link: Link | null = null, ti = 0, th = 0;
   // ---- ovoz/video (o‘quvchi) ----
-  const allow = { mic: false, cam: false, wr: false }, mine: { i: number; id: string }[] = [], on = { mic: false, cam: false }, trk: { mic: MediaStreamTrack | null; cam: MediaStreamTrack | null } = { mic: null, cam: null }; let tStream: MediaStream | null = null, tCam = false, rtc: Peers | null = null, noteT = 0;
+  let screenIn: ScreenIn | null = null; const allow = { mic: false, cam: false, wr: false }, mine: { i: number; id: string }[] = [], on = { mic: false, cam: false }, trk: { mic: MediaStreamTrack | null; cam: MediaStreamTrack | null } = { mic: null, cam: null }; let tStream: MediaStream | null = null, tCam = false, rtc: Peers | null = null, noteT = 0;
   const note = (t: string, bad = true) => { view?.status(t, bad); clearTimeout(noteT); noteT = window.setTimeout(() => view?.status('● Jonli'), 3500); };
   const paintBtns = () => { view?.btn('mic', { on: on.mic, dis: !allow.mic, title: allow.mic ? 'Mikrofon' : 'Mikrofon — ustoz ruxsat bermagan' }); view?.btn('cam', { on: on.cam, dis: !allow.cam, title: allow.cam ? 'Kamera' : 'Kamera — ustoz ruxsat bermagan' }); };
   const reportMedia = () => link?.send({ k: 'sm', mic: on.mic, cam: on.cam });
@@ -156,6 +166,8 @@ export async function joinClass(codeIn: string, name: string, onExit: (why: stri
     } else if (m.k === 'focus' && m.i === cur && typeof m.u === 'number' && typeof m.v === 'number') view.focus(m.u, m.v);
     else if (m.k === 'laser') view.laser(m.u, m.v, !!m.on); else if (m.k === 'ink') view.ink(m.pts ?? null);
     else if (m.k === 'rtc') void rtc?.handle(m);
+    else if (m.k === 'srtc') void screenIn?.handle(m);
+    else if (m.k === 'scr') { if (!m.on) { screenIn?.close(); showScreen(null); } }
     else if (m.k === 'perm' && m.to === link?.id()) { allow.mic = !!m.mic; allow.cam = !!m.cam; const wasWr = allow.wr; allow.wr = !!m.wr; view?.setWrite(allow.wr); let ch = false; if (!allow.mic && on.mic) { turnOff('mic'); ch = true; } if (!allow.cam && on.cam) { turnOff('cam'); ch = true; } paintBtns(); if (ch) reportMedia(); note(allow.mic || allow.cam || allow.wr ? 'Ustoz ruxsat berdi: ' + [allow.mic ? 'mikrofon' : '', allow.cam ? 'kamera' : '', allow.wr ? 'doskaga yozish' : ''].filter(Boolean).join(', ') : 'Ruxsatlar olindi', false); void wasWr; }
     else if (m.k === 'tm') { tCam = !!m.cam; teacherTile(); }
     else if (m.k === 'hb') { touchLive(); if (m.tc !== undefined && !!m.tc !== tCam) { tCam = !!m.tc; teacherTile(); } ensure(m.n ?? 0); if (m.i !== undefined && m.i >= 0 && m.i !== cur) { cur = m.i; view.goto(m.i); } view.status('● Jonli'); }
@@ -163,9 +175,9 @@ export async function joinClass(codeIn: string, name: string, onExit: (why: stri
   };
   saveLive({ role: 'student', code, name, srv: customBroker() });
   link = await openLink(code, orderFor(Number(code[0])), onMsg, up => { if (!view) return; view.status(up ? '● Jonli' : 'Aloqa uzildi…', !up); if (up) link?.send({ k: 'hello', name, first: true }); });
-  const finish = (why: string) => { clearInterval(ti); clearInterval(th); turnOff('mic'); turnOff('cam'); rtc?.closeAll(); dropAll(); if (!ended) link?.send({ k: 'bye' }); setTimeout(() => link?.close(), 300); onExit(why); };
+  const finish = (why: string) => { clearInterval(ti); clearInterval(th); turnOff('mic'); turnOff('cam'); rtc?.closeAll(); screenIn?.close(); showScreen(null); dropAll(); if (!ended) link?.send({ k: 'bye' }); setTimeout(() => link?.close(), 300); onExit(why); };
   doc.pages = []; ensure(1);
-  if (rtcSupported()) rtc = new Peers(() => link!.id(), m => link?.send(m), (_p, st) => { tStream = st; teacherTile(); }, () => { dropTile('teacher'); tStream = null; });
+  if (rtcSupported()) { rtc = new Peers(() => link!.id(), m => link?.send(m), (_p, st) => { tStream = st; teacherTile(); }, () => { dropTile('teacher'); tStream = null; }); screenIn = new ScreenIn(() => link?.id() ?? '', m => link?.send(m), s => showScreen(s)); }
   view = startPresentation(doc, 0, () => finish('exit'), { controlled: true, media: !!rtc, onWrite: o => { const p = doc.pages[cur]; if (!p || p.type !== 'board' || !allow.wr) return; p.objects.push(o); mine.push({ i: cur, id: o.id }); if (mine.length > 100) mine.shift(); link?.send({ k: 'sw', i: cur, o }); view?.refresh(); }, onWriteUndo: () => { const k = mine.map(x => x.i).lastIndexOf(cur); if (k < 0) return note('Qaytariladigan chizma yo‘q'); const [x] = mine.splice(k, 1), p = doc.pages[x.i]; const j = p ? p.objects.findIndex(o => o.id === x.id) : -1; if (j >= 0) p!.objects.splice(j, 1); link?.send({ k: 'su', i: x.i, id: x.id }); view?.refresh(); }, onBtn: b => { if (b === 'mic' || b === 'cam') void toggle(b); }, onHand: () => { hand = !hand; link?.send({ k: 'hand', name, up: hand }); view?.hand(hand); } }); paintBtns();
   view.status('Ustoz kutilmoqda…');
   link.send({ k: 'hello', name, first: true });

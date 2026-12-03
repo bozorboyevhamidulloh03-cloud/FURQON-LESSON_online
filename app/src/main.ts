@@ -7,12 +7,14 @@ import { startTeacher, joinClass, probeLive, TeacherSession } from './classroom'
 import { getLive, saveLive, touchLive, clearLive } from './livestate';
 import { RecItem, saveRecording, listRecordings, deleteRecording, recSource, shareRecording, recWhere, phoneRecs, shareLabel } from './recstore';
 import { startRecorder, recSupported, Rec } from './recorder';
+import { FaceCam, FaceOpt, FACE_DEF, drawContain } from './facecam';
+import { acquireScreen, releaseScreen, currentScreen, onScreenEnd, screenSupported } from './screen';
 import { makeFrames, FrameCtl } from './recframe';
 import { PresentHandle } from './present';
 import { fmtCode, customBroker, setCustomBroker, BROKERS } from './room';
 import { sniff, importPdf, importPdfText, importDocx, importImage } from './importers';
 import * as db from './db';
-import { initTheme, getSettings, setSettings, ACCENTS, effectiveMode, Settings } from './theme';
+import { initTheme, getSettings, setSettings, ACCENTS, effectiveMode, Settings , autoDetectFx } from './theme';
 import type { DocMeta, Folder } from './db';
 
 type Section = 'all' | 'recent' | 'fav' | 'trash' | 'rec';
@@ -314,6 +316,7 @@ async function resumeLive() {
 }
 async function beginTeacher(resume?: string): Promise<TeacherSession> {
   const L = await startTeacher(() => S.ses?.doc ?? null, () => (S.view === 'edit' ? S.pageIdx : 0), refreshRoster, n => toast(`✋ ${n} qo‘l ko‘tardi`), i => { if (S.view === 'edit' && S.pageIdx === i) (S.editor as unknown as BoardHandle | null)?.refresh?.(); }, resume);
+  L.media.onScreen = () => recDialogUi();
   if (S.ses) saveLive({ role: 'teacher', code: L.code, docId: S.ses.meta.id, title: S.ses.doc.title, srv: customBroker() });
   return L;
 }
@@ -338,7 +341,7 @@ function settingsDialog() {
         <div class="set-row"><span class="l">Dizayn (aksent rangi)</span><div class="themes">${ACCENTS.map(a => `<button data-s="accent:${a.id}" data-v="${a.id}" class="${st.accent === a.id && !st.custom ? 'on' : ''}"><i></i>${a.name}</button>`).join('')}</div></div>
         <div class="set-row"><label for="cacc">O‘z aksent rangingiz</label><div style="display:flex;gap:10px;align-items:center"><input type="color" id="cacc" value="${st.custom || ACCENTS.find(a => a.id === st.accent)!.c}"><button class="btn" data-s="custom:">Standartga qaytarish</button></div></div>
         <div class="set-row"><label for="gl">Shisha shaffofligi: <b>${st.glass}%</b></label><input type="range" id="gl" min="20" max="100" step="2" value="${st.glass}"></div><div class="set-prev"><b>Namuna</b><p class="mut" style="margin:4px 0 0">Shaffoflik oshganda panellar ko‘proq “shishadek” bo‘ladi; 100% — deyarli zich.</p></div>`;
-      const ui = `<h4>Interfeys</h4><div class="set-row"><span class="l">Animatsiyalar</span>${seg('motion', [['auto', 'Tizim bo‘yicha'], ['on', 'Yoqilgan'], ['off', 'O‘chirilgan']], st.motion)}</div>
+      const ui = `<h4>Interfeys</h4><div class="set-row"><span class="l">Effektlar (silliqlik)<br><small class="mut">Yengil rejim og‘ir xiralikni o‘chiradi — sekin qurilmada tezroq ishlaydi</small></span>${seg('fx', [['auto', 'Avtomatik'], ['full', 'To‘liq'], ['lite', 'Yengil']], st.fx)}</div><div class="set-row"><span class="l">Animatsiyalar</span>${seg('motion', [['auto', 'Tizim bo‘yicha'], ['on', 'Yoqilgan'], ['off', 'O‘chirilgan']], st.motion)}</div>
         <div class="tog"><span>Ixcham interfeys<br><small class="mut">Tugma va bo‘shliqlar kichikroq</small></span><input type="checkbox" id="cmp" ${st.compact ? 'checked' : ''}></div>`;
       const nm = (() => { try { return localStorage.getItem('fur.name') || ''; } catch { return ''; } })();
       const acc = `<h4>Hisob</h4><div class="set-row"><label for="nm">Jonli darsdagi ismingiz</label><input class="txt" id="nm" value="${esc(nm)}" maxlength="40" placeholder="Ism"></div><div class="set-row"><label for="br">Jonli dars serveri (ixtiyoriy)</label><input class="txt" id="br" value="${esc(customBroker())}" placeholder="bo‘sh = bepul ommaviy server"></div><p class="mut small">Ma’lumotlar faqat shu qurilmada saqlanadi.</p>`;
@@ -401,6 +404,7 @@ function updatePill() {
 }
 const ics = (d: string, sz = 20) => `<svg viewBox="0 0 24 24" width="${sz}" height="${sz}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICL = {
+  scr: ics('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'),
   mic: ics('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>'), cam: ics('<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/>'), pen: ics('<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/>'),
   rec: ics('<circle cx="12" cy="12" r="6" fill="currentColor"/>'), pause: ics('<path d="M8 5v14M16 5v14"/>'), play: ics('<path d="M7 4l13 8-13 8z" fill="currentColor"/>'), stop: ics('<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>'),
   copy: ics('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h9"/>'), x: ics('<path d="M6 6l12 12M18 6L6 18"/>'), users: ics('<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5M16 5.2a3.2 3.2 0 010 5.6M18 14.8c2 .6 3.5 2.3 3.5 5.2"/>'),
@@ -416,9 +420,9 @@ function recDialogUi() {
   const box = document.getElementById('ldrec'); const r = RM.rec;
   if (box) box.innerHTML = r
     ? `<div class="recrow"><span class="recdot ${r.paused() ? 'p' : ''}"></span><b class="rect">${fmtDur(r.elapsed())}</b><span class="mut small">${r.paused() ? 'Pauzada' : 'Yozilmoqda'}</span><span class="grow"></span><button class="tg" data-r="pause" title="${r.paused() ? 'Davom ettirish' : 'Pauza'}" aria-label="Pauza">${r.paused() ? ICL.play : ICL.pause}</button><button class="btn pri sm" data-r="stop">${ICL.stop}<span>Saqlash</span></button></div>`
-    : `<button class="tgl wide" data-r="start">${ICL.rec}<b>Yozib olishni boshlash</b><small>Faqat o‘quvchi ko‘radigan sahifa + ovoz. Boshqa ilovaga chiqsangiz ham, tahrirlashga o‘tsangiz ham davom etadi.</small></button>`;
+    : `<button class="tgl wide" data-r="start">${ICL.rec}<b>Yozib olishni boshlash</b><small>Hujjat/doska yoki istalgan ekran-oyna (HTML sahifa ham) + ustoz yuzi + ovoz. Boshqa ilovaga chiqsangiz ham davom etadi.</small></button>`;
   const ck = document.getElementById('recst') as HTMLInputElement | null; if (ck) ck.checked = RM.students;
-  if (live) { for (const k of ['mic', 'cam'] as const) { const b = document.querySelector<HTMLElement>(`[data-m=${k}]`); if (b) { const on = k === 'mic' ? live.media.mic() : live.media.cam(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); const sm = b.querySelector('small'); if (sm) sm.textContent = on ? 'Yoqilgan' : 'O‘chiq'; } } }
+  if (live) { for (const k of ['mic', 'cam', 'scr'] as const) { const b = document.querySelector<HTMLElement>(`[data-m=${k}]`); if (b) { const on = k === 'mic' ? live.media.mic() : k === 'cam' ? live.media.cam() : live.media.screen(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); const sm = b.querySelector('small'); if (sm) sm.textContent = on ? (k === 'scr' ? 'Ulashilmoqda: ' + live.media.screenLabel() : 'Yoqilgan') : 'O‘chiq'; } } }
 }
 function endLive() { live?.end(); live = null; clearLive(); liveSt = null; updatePill(); toast('Jonli dars tugatildi'); if (RM.rec) void recStop(); }
 async function liveDialog() {
@@ -432,7 +436,7 @@ async function liveDialog() {
     try {
       setCustomBroker((srv ?? '').trim());
       live = await beginTeacher();
-      updatePill(); if (autoRec) void recStart();
+      updatePill(); if (autoRec) void recStart(true);
     } catch (e) { live = null; return void toast('Jonli dars boshlanmadi: ' + (e as Error).message, true); }
   }
   const L = live!; const host = L.broker.replace(/^wss?:\/\//, '').replace(/[:/].*$/, ''), mm = L.media.supported;
@@ -440,7 +444,7 @@ async function liveDialog() {
   void modal<string>(`<div class="ld-h"><div><h3>Jonli dars</h3><span class="ld-st"><i></i>Dars davom etmoqda</span></div><button class="ib" data-v="done" aria-label="Yopish" title="Yopish">${ICL.x}</button></div>
   <div class="ld-body"><div class="ld-col">
     <section class="ld-card"><small class="mut">O‘quvchilar ilovada <b>“Darsga qo‘shilish”</b> ni bosib shu kodni kiritadi</small><div class="bigcode" id="bcode">${fmtCode(L.code)}</div><div class="ld-row"><button class="btn" data-v="copy">${ICL.copy}<span>Kodni nusxalash</span></button></div><small class="mut">Server: ${esc(host)} · xabarlar shifrlangan</small></section>
-    ${mm ? `<section class="ld-card"><h4>Mening ovozim va videom</h4><div class="ld-tgs"><button class="tgl" data-m="mic" aria-pressed="false">${ICL.mic}<b>Mikrofon</b><small>O‘chiq</small></button><button class="tgl" data-m="cam" aria-pressed="false">${ICL.cam}<b>Kamera</b><small>O‘chiq</small></button></div></section>` : '<section class="ld-card"><small class="mut">Bu qurilmada ovoz/video qo‘llab-quvvatlanmaydi.</small></section>'}
+    ${mm ? `<section class="ld-card"><h4>Mening ovozim va videom</h4><div class="ld-tgs"><button class="tgl" data-m="mic" aria-pressed="false">${ICL.mic}<b>Mikrofon</b><small>O‘chiq</small></button><button class="tgl" data-m="cam" aria-pressed="false">${ICL.cam}<b>Kamera</b><small>O‘chiq</small></button>${L.media.screenOk ? `<button class="tgl wide" data-m="scr" aria-pressed="false">${ICL.scr}<b>Ekranni ulashish</b><small>O‘chiq</small></button>` : ''}</div>${L.media.screenOk ? '' : '<small class="mut">Ekranni ulashish bu qurilmada mavjud emas — kompyuterda (Chrome/Edge yoki FURQON Windows) ishlaydi.</small>'}</section>` : '<section class="ld-card"><small class="mut">Bu qurilmada ovoz/video qo‘llab-quvvatlanmaydi.</small></section>'}
     ${recSupported() ? `<section class="ld-card"><h4>Yozib olish</h4><div id="ldrec"></div><label class="ck"><input type="checkbox" id="recst" checked> O‘quvchilar ovozini ham yozish</label></section>` : ''}
   </div><div class="ld-col"><section class="ld-card"><h4>${ICL.users}<span>Qatnashuvchilar</span><span class="cnt" id="rcount">0</span></h4>
     ${mm ? `<div class="ld-bulk">${chip('allmic', ICL.mic, 'Hammaga mikrofon')}${chip('allcam', ICL.cam, 'Hammaga kamera')}${chip('allwr', ICL.pen, 'Hammaga yozish')}${chip('none', ICL.x, 'Hammasini olish')}</div>` : `<div class="ld-bulk">${chip('allwr', ICL.pen, 'Hammaga yozish')}${chip('none', ICL.x, 'Hammasini olish')}</div>`}
@@ -454,6 +458,7 @@ async function liveDialog() {
       if (!mb) return; const a = mb.dataset.m!;
       if (a === 'mic') void L.media.setMic(!L.media.mic()).then(recDialogUi, er => toast((er as Error).message, true));
       else if (a === 'cam') void L.media.setCam(!L.media.cam()).then(recDialogUi, er => toast((er as Error).message, true));
+      else if (a === 'scr') void L.media.setScreen(!L.media.screen()).then(recDialogUi, er => toast((er as Error).message, true));
       else if (a === 'allmic') L.media.permAll({ mic: true }); else if (a === 'allcam') L.media.permAll({ cam: true }); else if (a === 'allwr') L.media.permAll({ wr: true }); else if (a === 'none') L.media.permAll({ mic: false, cam: false, wr: false });
     });
     box.addEventListener('change', e => { const t = e.target as HTMLInputElement; if (t.id === 'recst') RM.students = t.checked; });
@@ -477,17 +482,56 @@ async function joinDialog() {
 }
 const fmtDur = (ms: number) => { const t = Math.round(ms / 1000); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 // ---------- yozib olish (taqdimot/tahrirlash/jonli darsdan mustaqil) ----------
-const RM = { rec: null as Rec | null, frames: null as FrameCtl | null, title: '', tick: 0, view: null as PresentHandle | null, focus: null as { i: number; v: number } | null, students: true };
-async function recStart() {
+const RM = { rec: null as Rec | null, frames: null as FrameCtl | null, title: '', tick: 0, view: null as PresentHandle | null, focus: null as { i: number; v: number } | null, students: true, off: null as (() => void) | null };
+interface RecOpt { screen: boolean; face: FaceOpt }
+const loadOpt = (): RecOpt => { try { const j = JSON.parse(localStorage.getItem('fur.recopt') || '{}'); return { screen: !!j.screen, face: { ...FACE_DEF, ...(j.face || {}) } }; } catch { return { screen: false, face: { ...FACE_DEF } }; } };
+const saveOpt = (o: RecOpt) => { try { localStorage.setItem('fur.recopt', JSON.stringify(o)); } catch { /* */ } };
+/** “Nimani yozamiz?” oynasi: hujjat/doska yoki ixtiyoriy ekran/oyna + ustoz yuzi. */
+async function recOptions(): Promise<RecOpt | null> {
+  const o = loadOpt(), ok = screenSupported(), sharing = !!live?.media.screen(); if (!ok) o.screen = false; if (sharing) o.screen = true;
+  const chip = (g: string, v: string, t: string, on: boolean) => `<button type="button" class="chip ${on ? 'on' : ''}" data-g="${g}" data-val="${v}">${t}</button>`;
+  const res = await modal<string>(`<h3>Yozib olish</h3>
+    <div class="ropt"><label class="ropt-c ${sharing ? 'dis' : ''}"><input type="radio" name="rs" value="doc" ${!o.screen ? 'checked' : ''} ${sharing ? 'disabled' : ''}><span><b>Hujjat / doska</b><small>O‘quvchilar ko‘rgan sahifa (qalam va lazer bilan)</small></span></label>
+    <label class="ropt-c ${ok ? '' : 'dis'}"><input type="radio" name="rs" value="screen" ${o.screen ? 'checked' : ''} ${ok && !sharing ? '' : 'disabled'}><span><b>Ekran yoki oyna</b><small>${sharing ? 'Ekran ulashilmoqda — yozuv ham shuni yozadi' : ok ? 'Istalgan oyna: HTML sahifa, brauzer varag‘i, dastur yoki butun ekran. Boshlaganda o‘zingiz tanlaysiz' : 'Bu qurilmada mavjud emas (kompyuterda ishlaydi)'}</small></span></label></div>
+    <label class="ck"><input type="checkbox" id="rf" ${o.face.on ? 'checked' : ''}> Yuzimni (kamera) yozuvga qo‘shish</label>
+    <div class="rfo" id="rfo" ${o.face.on ? '' : 'hidden'}><div class="rfr"><span class="mut small">Joyi</span>${chip('pos', 'tl', '↖', o.face.pos === 'tl')}${chip('pos', 'tr', '↗', o.face.pos === 'tr')}${chip('pos', 'bl', '↙', o.face.pos === 'bl')}${chip('pos', 'br', '↘', o.face.pos === 'br')}</div>
+    <div class="rfr"><span class="mut small">Hajmi</span>${chip('size', '18', 'Kichik', o.face.size === 18)}${chip('size', '24', 'O‘rta', o.face.size === 24)}${chip('size', '32', 'Katta', o.face.size === 32)}</div>
+    <div class="rfr"><span class="mut small">Shakli</span>${chip('shape', 'circle', 'Doira', o.face.shape === 'circle')}${chip('shape', 'round', 'To‘rtburchak', o.face.shape === 'round')}</div></div>
+    <div class="row"><button class="btn" data-v="">Bekor</button><button class="btn pri" data-v="go">Yozishni boshlash</button></div>`, (b, done) => {
+    const rf = b.querySelector<HTMLInputElement>('#rf')!, fo = b.querySelector<HTMLElement>('#rfo')!;
+    rf.addEventListener('change', () => { fo.hidden = !rf.checked; });
+    b.querySelectorAll<HTMLElement>('[data-g]').forEach(x => x.addEventListener('click', () => { b.querySelectorAll(`[data-g="${x.dataset.g}"]`).forEach(y => y.classList.toggle('on', y === x)); }));
+    b.querySelectorAll<HTMLElement>('[data-v]').forEach(x => x.addEventListener('click', () => {
+      if (x.dataset.v !== 'go') return done(null);
+      const g = (n: string) => b.querySelector<HTMLElement>(`[data-g="${n}"].on`)?.dataset.val;
+      o.screen = sharing || b.querySelector<HTMLInputElement>('input[name=rs]:checked')?.value === 'screen'; o.face = { on: rf.checked, pos: (g('pos') ?? o.face.pos) as FaceOpt['pos'], size: Number(g('size') ?? o.face.size) as FaceOpt['size'], shape: (g('shape') ?? o.face.shape) as FaceOpt['shape'] }; done('go');
+    }));
+  });
+  if (res !== 'go') return null; saveOpt(o); return o;
+}
+async function recStart(quick = false) {
   if (RM.rec || !S.ses) return; if (!recSupported()) return void toast('Bu qurilmada yozib olish qo‘llab-quvvatlanmaydi', true);
+  let opt = loadOpt(); const sharing = !!live?.media.screen();
+  if (!quick) { const r = await recOptions(); if (!r) return; opt = r; }
+  let useScreen = (opt.screen || sharing) && !(quick && !sharing);
+  if (useScreen) { try { await acquireScreen('rec'); } catch (e) { if (!sharing) return void toast((e as Error).message, true); } }
+  let fc: FaceCam | null = null;
+  if (opt.face.on) { fc = new FaceCam(() => live?.media.camTrack() ?? null); if (!(await fc.start())) { toast('Kamera ochilmadi — yozuv yuzsiz boshlandi', true); fc.dispose(); fc = null; } }
   const fr = makeFrames({ getDoc: () => S.ses?.doc ?? null, getIdx: () => S.view === 'edit' ? S.pageIdx : Math.max(0, live ? live.page() : S.pageIdx), getView: () => RM.view, getFocus: () => RM.focus });
-  const L = live;
+  const L = live; let offEnd: (() => void) | null = null;
+  if (useScreen) offEnd = onScreenEnd(() => toast('Ekran ulashish tugadi — yozuv hujjatga qaytdi', true));
   try {
-    RM.rec = await startRecorder({ frame: (g, W, H) => fr.frame(g, W, H), ownMic: !L, mic: () => live && live.media.mic() ? live.media.micTrack() : null, students: () => live?.media.remote() ?? [], includeStudents: () => RM.students, onStop: () => fr.dispose() });
-  } catch (e) { fr.dispose(); return void toast((e as Error).message, true); }
-  RM.frames = fr; RM.title = S.ses.doc.title;
+    RM.rec = await startRecorder({
+      frame: (g, W, H) => { const c = useScreen ? currentScreen() : null; if (c && c.video.readyState >= 2) drawContain(g, c.video, W, H); else fr.frame(g, W, H); if (fc && fc.ready()) fc.draw(g, W, H, opt.face); },
+      ownMic: !L, mic: () => live && live.media.mic() ? live.media.micTrack() : null, students: () => live?.media.remote() ?? [], includeStudents: () => RM.students,
+      extraAudio: () => { const c = useScreen ? currentScreen() : null; return c ? c.stream.getAudioTracks() : []; },
+      onStop: () => { fr.dispose(); fc?.dispose(); offEnd?.(); releaseScreen('rec'); },
+    });
+  } catch (e) { fr.dispose(); fc?.dispose(); offEnd?.(); releaseScreen('rec'); return void toast((e as Error).message, true); }
+  RM.frames = fr; RM.title = S.ses.doc.title; useScreen = useScreen && !!currentScreen();
+  const what = useScreen ? 'ekran/oyna' : 'o‘quvchilar ko‘rgan sahifa'; const face = fc ? ' + yuzingiz' : '';
   if (L && !L.media.mic()) toast('Yozish boshlandi. Mikrofoningiz o‘chiq — ovozingiz yozuvga tushishi uchun 🎤 ni yoqing', true);
-  else toast(RM.rec.audio ? 'Yozish boshlandi: o‘quvchilar ko‘rgan sahifa + ovoz' : 'Yozish boshlandi — mikrofon yo‘q, ovozsiz', !RM.rec.audio);
+  else toast(RM.rec.audio ? `Yozish boshlandi: ${what}${face} + ovoz` : 'Yozish boshlandi — mikrofon yo‘q, ovozsiz', !RM.rec.audio);
   clearInterval(RM.tick); RM.tick = window.setInterval(recNotify, 500); recNotify();
 }
 async function recStop() {
@@ -518,7 +562,11 @@ function openPage(i: number) {
   const p = S.ses!.doc.pages[i]; if (!p) return;
   S.pageIdx = i; S.view = 'edit'; render(); live?.sendPage(i);
 }
+let lastNav = '', enterT = 0;
 function render() {
+  // kirish animatsiyasi faqat bo'lim/ko'rinish almashganda (har bir yangilanishda qayta o'ynamasin)
+  const nk = `${S.view}|${S.section}|${S.folderId ?? ''}|${S.ses?.meta.id ?? ''}|${S.pageIdx}`, de = document.documentElement;
+  if (nk !== lastNav) { lastNav = nk; de.setAttribute('data-enter', ''); clearTimeout(enterT); enterT = window.setTimeout(() => de.removeAttribute('data-enter'), 700); }
   if (S.editor) { S.editor.destroy(); S.editor = null; } if (S.grid) { S.grid.destroy(); S.grid = null; }
   const keepQ = document.activeElement?.id === 'q', pos = (document.getElementById('q') as HTMLInputElement | null)?.selectionStart ?? 0;
   root.innerHTML = S.view === 'home' ? home() : S.view === 'doc' ? docView() : editView();
@@ -581,11 +629,13 @@ window.addEventListener('visibilitychange', () => { if (document.hidden && S.ses
 
 function toggleTheme() { setSettings({ mode: effectiveMode() === 'dark' ? 'light' : 'dark' }); }
 let incBusy = false, incWanted = false, appReady = false;
+// aylantirish paytida hover effektlarini o'chirib turish (kartalar ostidan o'tib borayotganda qayta-qayta chizilmasin)
+let scT = 0; addEventListener('scroll', () => { const d = document.documentElement; if (!d.classList.contains('is-scrolling')) d.classList.add('is-scrolling'); clearTimeout(scT); scT = window.setTimeout(() => d.classList.remove('is-scrolling'), 140); }, { passive: true, capture: true });
 initTheme();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !native()) navigator.serviceWorker.register('sw.js').catch(() => {});
-(async () => { try { await refresh(); } catch { S.err = 'Brauzer xotirasi (IndexedDB) mavjud emas'; } render(); if (S.err) toast(S.err, true); appReady = true; void checkIncoming(); void refreshRecs(); void probeSaved(true); })();
+(async () => { try { await refresh(); } catch { S.err = 'Brauzer xotirasi (IndexedDB) mavjud emas'; } render(); if (S.err) toast(S.err, true); appReady = true; autoDetectFx(() => toast('Qurilma sekinroq — silliqlik uchun yengil effektlar yoqildi (Sozlamalar → Interfeys → Effektlar)')); void checkIncoming(); void refreshRecs(); void probeSaved(true); })();
 setInterval(() => { if (document.hidden) return; if (live) touchLive(); else void probeSaved(); }, 25000);
-(window as any).__fur = { S, openDoc, refresh, render, saveRecording, refreshRecs };
+(window as any).__fur = { S, openDoc, refresh, render, saveRecording, refreshRecs, recStart, recStop, get RM() { return RM; } };
 
 /** "Ochish" (Open with) / "Ulashish" orqali kelgan .fur (va PDF/DOCX/rasm) fayllar: Android qobig'i xotirada ushlab turadi, bu yerda olib import qilinadi va ochiladi. */
 async function checkIncoming() {

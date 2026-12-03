@@ -181,5 +181,12 @@ select{height:38px;border:1px solid var(--line);background:var(--card);border-ra
 .rinf{flex:1;min-width:0}.rinf h3{margin:0;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rinf p{margin:2px 0 0;font-size:12.5px;color:var(--mut)}
 .recvid{width:100%;max-height:56vh;background:#000;border-radius:12px;margin:8px 0}.speeds{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}.rtitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .livecard{display:flex;align-items:center;gap:12px;padding:12px 14px;margin:0 0 14px;border-radius:16px;background:var(--card);border:1px solid var(--line)}.livecard.on{border-color:#2fbf71;box-shadow:0 0 0 1px rgba(47,191,113,.35),0 8px 28px rgba(47,191,113,.18)}
-.livecard .pulse{flex:none;width:12px;height:12px;border-radius:50%;background:#8a94a6}.livecard.on .pulse{background:#2fbf71;animation:lcp 1.4s infinite}@keyframes lcp{0%{box-shadow:0 0 0 0 rgba(47,191,113,.7)}100%{box-shadow:0 0 0 12px rgba(47,191,113,0)}}
+.livecard .pulse{position:relative;flex:none;width:12px;height:12px;border-radius:50%;background:#8a94a6}.livecard.on .pulse{background:#2fbf71}.livecard.on .pulse::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;border-radius:50%;background:rgba(47,191,113,.7);animation:lcp 1.4s ease-out infinite}@keyframes lcp{0%{transform:scale(1);opacity:.8}100%{transform:scale(2.6);opacity:0}}
 .lcinf{flex:1;min-width:0}.lcinf b{display:block}.lcinf small{display:block;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---- ekran ulashish va yozish sozlamalari ---- */
+.fur-screen{position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483000;background:#05070d;display:flex;align-items:center;justify-content:center}.fur-screen video{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;background:#05070d}
+.fur-screen .fs-lab{position:absolute;left:14px;top:12px;padding:5px 10px;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-size:13px}
+.fur-media{z-index:2147483001}
+.ropt{display:flex;flex-direction:column;gap:8px;margin:10px 0}.ropt-c{display:flex;gap:10px;align-items:flex-start;padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);cursor:pointer}.ropt-c:has(input:checked){border-color:var(--accent);background:var(--accentbg)}.ropt-c.dis{opacity:.55;cursor:default}.ropt-c input{margin-top:3px}.ropt-c small{display:block;color:var(--mut);margin-top:2px}
+.rfo{display:flex;flex-direction:column;gap:8px;margin:8px 0 4px;padding:10px 12px;border:1px dashed var(--line2);border-radius:12px}.rfr{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.rfr>span{width:48px}

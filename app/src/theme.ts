@@ -2,12 +2,13 @@
 export type Mode = 'auto' | 'dark' | 'light';
 export type Accent = 'blue' | 'ocean' | 'gold' | 'purple';
 export type Motion = 'auto' | 'on' | 'off';
-export interface Settings { mode: Mode; accent: Accent; glass: number; motion: Motion; compact: boolean; custom: string }
+export type Fx = 'auto' | 'full' | 'lite';
+export interface Settings { mode: Mode; accent: Accent; glass: number; motion: Motion; compact: boolean; custom: string; fx: Fx }
 export const ACCENTS: { id: Accent; name: string; c: string }[] = [
   { id: 'blue', name: 'Furqon Blue', c: '#087BFF' }, { id: 'ocean', name: 'Ocean', c: '#12C2C9' },
   { id: 'gold', name: 'Gold', c: '#FFC928' }, { id: 'purple', name: 'Purple', c: '#8F6BFF' },
 ];
-const KEY = 'fur.settings', DEF: Settings = { mode: 'dark', accent: 'blue', glass: 62, motion: 'auto', compact: false, custom: '' };
+const KEY = 'fur.settings', DEF: Settings = { mode: 'dark', accent: 'blue', glass: 62, motion: 'auto', compact: false, custom: '', fx: 'auto' };
 let cur: Settings = { ...DEF };
 const mq = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
 const blurOk = typeof CSS !== 'undefined' && CSS.supports?.('backdrop-filter', 'blur(1px)') || typeof CSS !== 'undefined' && CSS.supports?.('-webkit-backdrop-filter', 'blur(1px)');
@@ -22,7 +23,7 @@ export function loadSettings(): Settings {
   cur = {
     mode: ok(s.mode, ['auto', 'dark', 'light'] as const, DEF.mode), accent: ok(s.accent, ['blue', 'ocean', 'gold', 'purple'] as const, DEF.accent),
     glass: Math.max(20, Math.min(100, Number(s.glass) || DEF.glass)), motion: ok(s.motion, ['auto', 'on', 'off'] as const, DEF.motion),
-    compact: !!s.compact, custom: /^#[0-9a-f]{6}$/i.test(s.custom ?? '') ? s.custom! : '',
+    fx: ok(s.fx, ['auto', 'full', 'lite'] as const, DEF.fx), compact: !!s.compact, custom: /^#[0-9a-f]{6}$/i.test(s.custom ?? '') ? s.custom! : '',
   };
   return cur;
 }
@@ -34,6 +35,7 @@ export function applySettings(): void {
   d.dataset.theme = effectiveMode(); d.dataset.accent = cur.accent; d.dataset.compact = cur.compact ? '1' : '0';
   const reduce = cur.motion === 'off' || (cur.motion === 'auto' && matchMedia('(prefers-reduced-motion: reduce)').matches);
   d.dataset.motion = reduce ? 'off' : 'on';
+  d.dataset.fx = cur.fx === 'lite' || (cur.fx === 'auto' && autoLite()) ? 'lite' : 'full';
   // shaffoflik: 20–100 % → alfa 0.28–0.96. backdrop-filter bo'lmasa, matn o'qilishi uchun kamida 0.9.
   let a = 0.28 + (cur.glass - 20) / 80 * 0.68; if (!blurOk) a = Math.max(a, 0.9);
   st.setProperty('--ga', a.toFixed(2)); st.setProperty('--blur', (blurOk ? Math.round(10 + cur.glass * 0.16) : 0) + 'px');
@@ -43,6 +45,24 @@ export function applySettings(): void {
 export function setSettings(p: Partial<Settings>): Settings {
   cur = { ...cur, ...p }; try { localStorage.setItem(KEY, JSON.stringify(cur)); } catch { /* ignore */ } applySettings(); return cur;
 }
+const FXK = 'fur.fxauto';
+const autoLite = (): boolean => { try { return localStorage.getItem(FXK) === '1'; } catch { return false; } };
+/** Qurilma silliq ishlayotganini bir marta o'lchaydi (bo'sh turganda ~1.5 s). Sekin bo'lsa avtomatik "yengil" effektlar yoqiladi (ko'rinish deyarli bir xil, faqat og'ir xiralik o'chadi). */
+export function autoDetectFx(onLite?: () => void): void {
+  if (cur.fx !== 'auto') return; try { if (localStorage.getItem(FXK) !== null) return; } catch { return; }
+  setTimeout(() => {
+    if (document.hidden) return; const dts: number[] = []; let last = 0, n = 0;
+    const loop = (t: number) => {
+      if (last) dts.push(t - last); last = t;
+      if (++n < 90) return void requestAnimationFrame(loop);
+      dts.sort((a, b) => a - b); const med = dts[Math.floor(dts.length / 2)] ?? 16;
+      try { localStorage.setItem(FXK, med > 24 ? '1' : '0'); } catch { /* */ }
+      if (med > 24) { applySettings(); onLite?.(); }
+    };
+    requestAnimationFrame(loop);
+  }, 3000);
+}
+export function recheckFx(): void { try { localStorage.removeItem(FXK); } catch { /* */ } applySettings(); autoDetectFx(); }
 export function initTheme(): void {
   loadSettings(); applySettings();
   mq?.addEventListener?.('change', () => { if (cur.mode === 'auto') applySettings(); });

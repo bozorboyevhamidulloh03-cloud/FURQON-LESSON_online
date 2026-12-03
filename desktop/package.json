@@ -31,6 +31,8 @@
       "main.js",
       "preload.js",
       "ota.js",
+      "picker-preload.js",
+      "picker.html",
       "config.json",
       "package.json",
       "build/icon.ico",

@@ -69,6 +69,7 @@ public class MainActivity extends Activity {
         s.setSupportZoom(false);
         s.setTextZoom(100);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        web.setLayerType(View.LAYER_TYPE_HARDWARE, null); // silliq aylantirish: GPU bilan chizish
         web.setKeepScreenOn(true);
         if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true);
 

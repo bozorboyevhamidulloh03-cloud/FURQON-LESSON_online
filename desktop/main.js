@@ -1,6 +1,6 @@
 'use strict';
-const { app, BrowserWindow, protocol, ipcMain, dialog, shell, session, Menu, net } = require('electron');
-const path = require('path'), fs = require('fs'), { Readable } = require('stream'), { pathToFileURL } = require('url');
+const { app, BrowserWindow, protocol, ipcMain, dialog, shell, session, Menu, net, desktopCapturer } = require('electron');
+const path = require('path'), fs = require('fs');
 const ota = require('./ota');
 let cfg = { updateUrl: '' }; try { cfg = { ...cfg, ...require('./config.json') }; } catch { /* */ }
 
@@ -80,25 +80,66 @@ async function checkUpdate(manual) {
 ipcMain.on('fur:update', () => { void checkUpdate(true); });
 
 // ---------- oyna ----------
-function serveRec(req, p) {
+const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json', webmanifest: 'application/manifest+json', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', ico: 'image/x-icon', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', txt: 'text/plain; charset=utf-8', wasm: 'application/wasm', mp4: 'video/mp4', webm: 'video/webm', pdf: 'application/pdf', map: 'application/json' };
+const mimeFile = f => MIME[path.extname(f).slice(1).toLowerCase()] || 'application/octet-stream';
+const plain = (status, text) => ({ status, headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: Buffer.from(text) });
+// Yozuvni ichki pleyerga uzatadi (Range bilan: video surilishi uchun)
+function serveRec(range, p) {
   try {
     const id = Buffer.from(p.slice(7).replace(/\.[a-z0-9]+$/i, '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'), f = recPath(id);
-    if (!f) return new Response('Not found', { status: 404 });
+    if (!f) return plain(404, 'Not found');
     const total = fs.statSync(f).size, h = { 'Content-Type': mimeOf(f), 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
-    let s = 0, e = total - 1, part = false; const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');
+    let s = 0, e = total - 1, part = false; const m = /^bytes=(\d*)-(\d*)$/.exec(range || '');
     if (m && total > 0) { if (m[1] === '') { s = Math.max(0, total - Number(m[2])); } else { s = Number(m[1]); if (m[2]) e = Math.min(e, Number(m[2])); } part = s <= e && s < total; if (!part) { s = 0; e = total - 1; } }
     h['Content-Length'] = String(total ? e - s + 1 : 0); if (part) h['Content-Range'] = `bytes ${s}-${e}/${total}`;
-    return new Response(total ? Readable.toWeb(fs.createReadStream(f, { start: s, end: e })) : null, { status: part ? 206 : 200, headers: h });
-  } catch { return new Response('Error', { status: 500 }); }
+    return { status: part ? 206 : 200, headers: h, body: total ? fs.createReadStream(f, { start: s, end: e }) : Buffer.alloc(0) };
+  } catch { return plain(500, 'Error'); }
 }
-async function handleApp(req) {
-  const u = new URL(req.url); let p = decodeURIComponent(u.pathname);
-  if (p.startsWith('/__rec/')) return serveRec(req, p);
-  if (p === '/sw.js') return new Response('', { status: 404 }); // ilova fayllari mahalliy — service worker kerak emas, OTA bilan to'qnashmasin
+// Barcha so'rovlar uchun yagona mantiq; Electron versiyasiga qarab pastdagi adapter natijani formatlaydi.
+function serve(urlStr, range) {
+  const u = new URL(urlStr); let p; try { p = decodeURIComponent(u.pathname); } catch { return plain(400, 'Bad request'); }
+  if (p.startsWith('/__rec/')) return serveRec(range, p);
+  if (p === '/sw.js') return plain(404, 'Not found'); // ilova fayllari mahalliy — service worker kerak emas, OTA bilan to'qnashmasin
   if (p === '/' || p === '') p = '/index.html';
   const root = ota.webRoot(), f = path.normalize(path.join(root, p));
-  if (!f.startsWith(root + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) return new Response('Not found', { status: 404 });
-  return net.fetch(pathToFileURL(f).toString());
+  if (!f.startsWith(root + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) return plain(404, 'Not found');
+  return { status: 200, headers: { 'Content-Type': mimeFile(f), 'Content-Length': String(fs.statSync(f).size), 'Cache-Control': 'no-cache' }, body: fs.createReadStream(f) };
+}
+function registerAppProtocol() {
+  if (typeof protocol.handle === 'function') { // Electron 25+ (Windows 10/11)
+    const { Readable } = require('stream');
+    protocol.handle('app', req => { const r = serve(req.url, req.headers.get('range')); const b = r.body; return new Response(b && b.pipe ? Readable.toWeb(b) : b.length ? b : null, { status: r.status, headers: r.headers }); });
+  } else { // Electron 22 (Windows 7/8/8.1, 32-bit) — eski API
+    protocol.registerStreamProtocol('app', (req, cb) => { const r = serve(req.url, req.headers.Range || req.headers.range); cb({ statusCode: r.status, headers: r.headers, data: r.body.pipe ? r.body : Readable22(r.body) }); });
+  }
+}
+const Readable22 = buf => { const { Readable } = require('stream'); return Readable.from([buf]); };
+// ---------- ekran/oyna ulashish (getDisplayMedia): tanlash oynasi ----------
+function pickSource(sources) {
+  return new Promise(resolve => {
+    if (process.env.FUR_PICK_CANCEL) return resolve(null);
+    if (process.env.FUR_PICK_FIRST) return resolve({ source: sources[0], audio: true }); // faqat sinov uchun
+    const pw = new BrowserWindow({ width: 820, height: 600, minWidth: 560, minHeight: 420, parent: win || undefined, modal: !!win, title: 'Ulashish', backgroundColor: '#030817', autoHideMenuBar: true, minimizable: false, maximizable: false, show: false,
+      webPreferences: { preload: path.join(__dirname, 'picker-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false } });
+    let done = false; const fin = v => { if (done) return; done = true; ipcMain.removeListener('picker:choose', onChoose); try { pw.destroy(); } catch { /* */ } resolve(v); };
+    const onChoose = (e, id, audio) => { if (e.sender !== pw.webContents) return; if (!id) return fin(null); const src = sources.find(x => x.id === id); fin(src ? { source: src, audio: !!audio } : null); };
+    ipcMain.on('picker:choose', onChoose); pw.on('closed', () => fin(null)); pw.setMenu(null);
+    pw.webContents.once('did-finish-load', () => {
+      pw.webContents.send('picker:sources', sources.map(s => ({ id: s.id, name: s.name, screen: s.id.startsWith('screen:'), thumb: s.thumbnail.toDataURL() })), process.platform === 'win32'); pw.show();
+    });
+    void pw.loadFile(path.join(__dirname, 'picker.html'));
+  });
+}
+function installDisplayMedia() {
+  if (typeof session.defaultSession.setDisplayMediaRequestHandler !== 'function') return;
+  session.defaultSession.setDisplayMediaRequestHandler(async (_req, callback) => {
+    try {
+      const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 360, height: 225 } });
+      const r = sources.length ? await pickSource(sources) : null;
+      if (!r) return callback(undefined);
+      callback(r.audio && process.platform === 'win32' ? { video: r.source, audio: 'loopback' } : { video: r.source });
+    } catch { try { callback(undefined); } catch { /* */ } }
+  });
 }
 function createWindow() {
   win = new BrowserWindow({ width: 1366, height: 820, minWidth: 900, minHeight: 600, backgroundColor: '#00060f', title: 'FURQON Online', icon: path.join(__dirname, 'build', 'icon.ico'), show: false, autoHideMenuBar: true,
@@ -120,8 +161,8 @@ function createWindow() {
 }
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
-  protocol.handle('app', handleApp);
-  const allowed = ['media', 'fullscreen', 'clipboard-read', 'clipboard-sanitized-write', 'notifications', 'mediaKeySystem'];
+  registerAppProtocol(); installDisplayMedia();
+  const allowed = ['media', 'display-capture', 'fullscreen', 'clipboard-read', 'clipboard-sanitized-write', 'notifications', 'mediaKeySystem'];
   session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(allowed.includes(perm) && wc.getURL().startsWith(HOST + '/')));
   session.defaultSession.setPermissionCheckHandler((wc, perm) => allowed.includes(perm));
   takeFiles(process.argv); createWindow();

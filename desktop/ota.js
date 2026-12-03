@@ -8,16 +8,25 @@ const readVer = dir => { try { return Number(JSON.parse(fs.readFileSync(path.joi
 /** Qaysi veb-papka ishlatiladi: yangiroq bo'lsa OTA, aks holda o'rnatilgan. */
 function webRoot() { const o = otaDir(); return fs.existsSync(path.join(o, 'index.html')) && readVer(o) > readVer(bundled()) ? o : bundled(); }
 const webVer = () => readVer(webRoot());
-async function fetchLatest(base) {
-  const r = await net.fetch(base.replace(/\/?$/, '/') + 'latest.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json();
+/** net.request (Chromium tarmoq stegi: tizim proksisi bilan) — Electron 22 va yangilarida bir xil ishlaydi. */
+function get(url, hops = 0) {
+  return new Promise((resolve, reject) => {
+    const req = net.request({ url, redirect: 'follow' }), parts = [];
+    req.on('response', res => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 5) { res.on('data', () => { }); res.on('end', () => get(new URL(String(res.headers.location), url).toString(), hops + 1).then(resolve, reject)); return; }
+      if (res.statusCode !== 200) { res.on('data', () => { }); res.on('end', () => reject(new Error('HTTP ' + res.statusCode))); return; }
+      res.on('data', c => parts.push(c)); res.on('end', () => resolve(Buffer.concat(parts))); res.on('error', reject);
+    });
+    req.on('error', reject); req.end();
+  });
 }
+async function fetchLatest(base) { return JSON.parse((await get(base.replace(/\/?$/, '/') + 'latest.json?t=' + Date.now())).toString('utf8')); }
 /** Yangi versiya bo'lsa yuklab, joyiga qo'yadi. Qaytaradi: { status: 'none'|'updated'|'off', web } */
 async function update(base) {
   if (!base) return { status: 'off', web: webVer() };
   const lj = await fetchLatest(base), cur = webVer();
   if (!(Number(lj.web) > cur)) return { status: 'none', web: cur };
-  const r = await net.fetch(base.replace(/\/?$/, '/') + String(lj.zip).replace(/^\/+/, '')); if (!r.ok) throw new Error('zip HTTP ' + r.status);
-  const buf = Buffer.from(await r.arrayBuffer());
+  const buf = await get(base.replace(/\/?$/, '/') + String(lj.zip).replace(/^\/+/, ''));
   if (crypto.createHash('sha256').update(buf).digest('hex') !== String(lj.sha256).toLowerCase()) throw new Error('Yuklangan fayl shikastlangan (sha256 mos emas)');
   const tmp = otaDir() + '.new'; fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
   const zip = new AdmZip(buf), root = path.resolve(tmp) + path.sep;
